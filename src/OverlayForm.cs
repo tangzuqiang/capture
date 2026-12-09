@@ -1155,8 +1155,10 @@ namespace Shiying
             using (var dialog = new SaveFileDialog())
             {
                 dialog.Title = "保存截图";
-                dialog.Filter = "PNG 图片|*.png|JPEG 图片|*.jpg";
-                dialog.FileName = "拾影_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                dialog.Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 图片|*.bmp";
+                dialog.FilterIndex = AppSettings.SaveImageFilterIndex();
+                dialog.DefaultExt = AppSettings.SaveImageExtension().TrimStart('.');
+                dialog.FileName = "拾影_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + AppSettings.SaveImageExtension();
                 dialog.InitialDirectory = AppSettings.SaveDirectory();
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -1167,6 +1169,8 @@ namespace Shiying
 
                 try
                 {
+                    AppSettings.RememberSaveImageFormat(dialog.FileName, dialog.FilterIndex);
+                    AppSettings.Save();
                     using (Bitmap crop = Markup.Compose(_shot, _sel, _marks))
                     {
                         ScreenGrab.Save(crop, dialog.FileName);

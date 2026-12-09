@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -18,6 +19,8 @@ namespace Shiying
         readonly bool[] _hotkeyReady = new bool[4];
         Label _hotkeyHint;
         TextBox _savePath;
+        Panel _settingsContent;
+        readonly List<Button> _navButtons = new List<Button>();
         int _captureSlot = -1;
         bool _exit;
         bool _tipped;
@@ -100,12 +103,15 @@ namespace Shiying
 
             string[] navs =
             {
-                "系统", "账号/会员", "外观", "截图", "贴图", "保存", "标注",
-                "快捷键/动作", "内置快捷键", "鼠标", "全局鼠标", "导出/导入", "关于"
+                "系统", "截图", "贴图", "保存", "标注",
+                "快捷键/动作", "内置快捷键", "鼠标", "全局鼠标", "导出/导入"
             };
             for (int i = 0; i < navs.Length; i++)
             {
-                sidebar.Controls.Add(MakeNavButton(navs[i], i == 0, 12, 48 + i * 42));
+                Button nav = MakeNavButton(navs[i], i == 0, 12, 48 + i * 42);
+                nav.Click += (s, e) => SelectSettingsPage((Button)s);
+                _navButtons.Add(nav);
+                sidebar.Controls.Add(nav);
             }
 
             var reset = LightButton("恢复所有默认设置", Color.FromArgb(255, 104, 112), Color.White);
@@ -119,10 +125,17 @@ namespace Shiying
             content.Dock = DockStyle.Fill;
             content.AutoScroll = true;
             content.BackColor = Color.FromArgb(245, 245, 245);
+            _settingsContent = content;
 
             Controls.Add(content);
             Controls.Add(sidebar);
+            BuildSystemPage();
+        }
 
+        void BuildSystemPage()
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
             var title = new Label();
             title.Text = "系统";
             title.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Regular, GraphicsUnit.Point);
@@ -140,26 +153,40 @@ namespace Shiying
             AddComboRow(system, "桌面工具栏显示", new[] { "悬浮球模式" }, 0, 224);
             AddCheckRow(system, "以管理员身份运行", false, 280, null);
             content.Controls.Add(system);
+        }
 
-            AddSectionTitle(content, "剪贴板", 22, 442);
-            Panel clipboard = SettingsCard(22, 483, 584, 80);
-            AddComboRow(clipboard, "复制图像为文件", new[] { "自动" }, 0, 18);
-            content.Controls.Add(clipboard);
+        void BuildCaptureSettingsPage()
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
+            AddPageTitle(content, "截图");
 
-            AddSectionTitle(content, "文字识别", 22, 582);
-            Panel ocr = SettingsCard(22, 623, 584, 82);
-            AddComboRow(ocr, "文字识别引擎", new[] { "本地 OCR" }, 0, 19);
-            content.Controls.Add(ocr);
+            Panel capture = SettingsCard(22, 84, 584, 182);
+            AddPaceRow(capture, 18);
+            AddComboRow(capture, "文字识别引擎", new[] { "本地 OCR" }, 0, 74);
+            AddActionButtonsRow(capture, 128);
+            content.Controls.Add(capture);
+        }
 
-            AddSectionTitle(content, "拾影设置", 22, 724);
-            Panel app = SettingsCard(22, 765, 584, 182);
-            AddSaveFolderRow(app, 18);
-            AddPaceRow(app, 74);
-            AddActionButtonsRow(app, 128);
-            content.Controls.Add(app);
+        void BuildSaveSettingsPage()
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
+            AddPageTitle(content, "保存");
 
-            AddSectionTitle(content, "快捷键/动作", 22, 966);
-            Panel hotkeys = SettingsCard(22, 1007, 584, 210);
+            Panel save = SettingsCard(22, 84, 584, 136);
+            AddSaveFolderRow(save, 18);
+            AddComboRow(save, "复制图像为文件", new[] { "自动" }, 0, 74);
+            content.Controls.Add(save);
+        }
+
+        void BuildHotkeySettingsPage()
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
+            AddPageTitle(content, "快捷键/动作");
+
+            Panel hotkeys = SettingsCard(22, 84, 584, 210);
             for (int i = 0; i < _hotkeyBoxes.Length; i++)
             {
                 int y = 20 + i * 40;
@@ -178,6 +205,112 @@ namespace Shiying
             _hotkeyHint.Text = "点击输入框后按下新键";
             hotkeys.Controls.Add(_hotkeyHint);
             content.Controls.Add(hotkeys);
+            ShowHotkeyHint();
+        }
+
+        void SelectSettingsPage(Button selected)
+        {
+            for (int i = 0; i < _navButtons.Count; i++)
+            {
+                bool active = _navButtons[i] == selected;
+                _navButtons[i].BackColor = active ? Color.FromArgb(47, 128, 255) : Color.FromArgb(248, 248, 248);
+                _navButtons[i].ForeColor = active ? Color.White : Color.FromArgb(35, 35, 35);
+            }
+
+            string page = selected.Text.Trim();
+            if (page == "贴图")
+            {
+                BuildPinSettingsPage();
+            }
+            else if (page == "截图")
+            {
+                BuildCaptureSettingsPage();
+            }
+            else if (page == "保存")
+            {
+                BuildSaveSettingsPage();
+            }
+            else if (page == "快捷键/动作")
+            {
+                BuildHotkeySettingsPage();
+            }
+            else if (page == "系统")
+            {
+                BuildSystemPage();
+            }
+            else
+            {
+                BuildPlaceholderPage(page);
+            }
+        }
+
+        void BuildPlaceholderPage(string page)
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
+            AddPageTitle(content, page);
+            Panel card = SettingsCard(22, 84, 584, 92);
+            var label = new Label();
+            label.Text = "这个分类稍后按 PixPin 继续拆分。";
+            label.AutoSize = false;
+            label.Location = new Point(20, 28);
+            label.Size = new Size(420, 32);
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.BackColor = Color.White;
+            label.ForeColor = Color.FromArgb(80, 80, 80);
+            card.Controls.Add(label);
+            content.Controls.Add(card);
+        }
+
+        void BuildPinSettingsPage()
+        {
+            Panel content = _settingsContent;
+            content.Controls.Clear();
+            AddPageTitle(content, "贴图");
+
+            Panel pin = SettingsCard(22, 84, 584, 884);
+            AddComboRow(pin, "支持的贴图类型", new[] { "图像;文本;文件;颜色;LaTeX" }, 0, 22);
+            AddCheckRow(pin, "启动时恢复未关闭的贴图", true, 76, null);
+            AddCheckRow(pin, "默认文本可选择", true, 122, null);
+            AddComboRow(pin, "锁定时禁止操作", new[] { "禁用移动;禁用点击关闭;禁用按键操作" }, 0, 168);
+            AddCheckRow(pin, "显示锁定提示", true, 224, null);
+            AddCheckRow(pin, "显示菜单快捷键", true, 270, null);
+            AddComboRow(pin, "贴图显示位置", new[] { "截图位置" }, 0, 316);
+            AddComboRow(pin, "恢复贴图的顺序", new[] { "按关闭时间排序" }, 0, 362);
+            AddComboRow(pin, "需要二次确认", new[] { "按键关闭贴图;按键销毁贴图;鼠标关闭" }, 0, 408);
+            AddCheckRow(pin, "显示窗口阴影", true, 464, null);
+            AddNumberRow(pin, "保留的历史贴图数量", 100, 510);
+            AddNumberRow(pin, "贴图窗口默认不透明度", 100, 556);
+            AddNumberRow(pin, "使用滚轮调整缩放步长（%）", 10, 602);
+            AddNumberRow(pin, "使用滚轮精细调整缩放步长（%）", 1, 648);
+            AddTextRow(pin, "文本字体", "微软雅黑, 16", 694);
+            AddColorRow(pin, "文本颜色", Color.Black, 740);
+            AddColorRow(pin, "背景颜色", Color.White, 786);
+            AddCheckRow(pin, "长文本贴图需要确认", true, 832, null);
+            content.Controls.Add(pin);
+
+            AddSectionTitle(content, "窗口贴图", 22, 988);
+            Panel windowPin = SettingsCard(22, 1029, 584, 58);
+            AddCheckRow(windowPin, "隐藏原窗口", false, 14, null);
+            content.Controls.Add(windowPin);
+
+            var reset = LightButton("恢复默认设置", Color.FromArgb(245, 164, 54), Color.White);
+            reset.Location = new Point(488, 1104);
+            reset.Size = new Size(118, 32);
+            reset.Enabled = false;
+            content.Controls.Add(reset);
+        }
+
+        static void AddPageTitle(Control parent, string text)
+        {
+            var title = new Label();
+            title.Text = text;
+            title.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Regular, GraphicsUnit.Point);
+            title.ForeColor = Color.Black;
+            title.AutoSize = true;
+            title.Location = new Point(22, 42);
+            title.BackColor = parent.BackColor;
+            parent.Controls.Add(title);
         }
 
         static Button MakeNavButton(string text, bool active, int x, int y)
@@ -261,6 +394,57 @@ namespace Shiying
             ComboBox combo = LightCombo(items, selected);
             combo.Location = new Point(298, y);
             parent.Controls.Add(combo);
+            AddSeparator(parent, y + 43);
+        }
+
+        static void AddNumberRow(Control parent, string label, int value, int y)
+        {
+            AddRowLabel(parent, label, y + 1);
+            var number = new NumericUpDown();
+            number.Location = new Point(298, y);
+            number.Size = new Size(98, 28);
+            number.Minimum = 0;
+            number.Maximum = 9999;
+            number.Value = Math.Max(number.Minimum, Math.Min(number.Maximum, value));
+            number.Font = Theme.UiFont();
+            number.BackColor = Color.White;
+            number.ForeColor = Color.Black;
+            parent.Controls.Add(number);
+            AddSeparator(parent, y + 43);
+        }
+
+        static void AddTextRow(Control parent, string label, string value, int y)
+        {
+            AddRowLabel(parent, label, y + 1);
+            var box = new TextBox();
+            box.Location = new Point(298, y + 1);
+            box.Size = new Size(126, 26);
+            box.Text = value;
+            box.Font = Theme.UiFont();
+            box.ReadOnly = true;
+            box.BackColor = Color.White;
+            box.ForeColor = Color.Black;
+            box.BorderStyle = BorderStyle.FixedSingle;
+            box.TabStop = false;
+            parent.Controls.Add(box);
+            AddSeparator(parent, y + 43);
+        }
+
+        static void AddColorRow(Control parent, string label, Color color, int y)
+        {
+            AddRowLabel(parent, label, y + 1);
+            var button = LightButton("默认颜色", Color.FromArgb(245, 245, 245), Color.Black);
+            button.Location = new Point(298, y);
+            button.Size = new Size(120, 30);
+            button.Enabled = false;
+            var swatch = new Panel();
+            swatch.Location = new Point(310, y + 8);
+            swatch.Size = new Size(14, 14);
+            swatch.BackColor = color;
+            swatch.BorderStyle = BorderStyle.FixedSingle;
+            parent.Controls.Add(button);
+            parent.Controls.Add(swatch);
+            swatch.BringToFront();
             AddSeparator(parent, y + 43);
         }
 
@@ -367,12 +551,6 @@ namespace Shiying
             model.Size = new Size(112, 32);
             model.Click += (s, e) => ModelForm.Edit(this);
             parent.Controls.Add(model);
-
-            var update = LightButton("检查更新", Color.FromArgb(245, 245, 245), Color.Black);
-            update.Location = new Point(420, y - 2);
-            update.Size = new Size(88, 32);
-            update.Click += (s, e) => CheckUpdate(true);
-            parent.Controls.Add(update);
         }
 
         public void StartInTray()
@@ -883,6 +1061,11 @@ namespace Shiying
 
         void ShowHotkeyHint()
         {
+            if (_hotkeyHint == null)
+            {
+                return;
+            }
+
             string problem = null;
             for (int i = 0; i < _hotkeyReady.Length; i++)
             {

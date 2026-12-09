@@ -117,6 +117,12 @@ namespace Shiying
                 }
             }
 
+            if (ext != null && ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
+            {
+                bitmap.Save(path, ImageFormat.Bmp);
+                return;
+            }
+
             bitmap.Save(path, ImageFormat.Png);
         }
     }

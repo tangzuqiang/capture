@@ -22,6 +22,7 @@ namespace Shiying
         public static bool RecordSystemAudio = true;
         public static bool RecordMicrophone = false;
         public static string SaveFolder = "";
+        public static string SaveImageFormat = "png";
         public static string LlmPreset = "";
         public static string LlmBaseUrl = "";
         public static string LlmApiKey = "";
@@ -148,6 +149,10 @@ namespace Shiying
                     {
                         SaveFolder = value;
                     }
+                    else if (key == "saveImageFormat")
+                    {
+                        SaveImageFormat = NormalizeImageFormat(value);
+                    }
                     else if (key == "recordSystemAudio" || key == "recordMicrophone")
                     {
                         bool on;
@@ -248,6 +253,7 @@ namespace Shiying
                     + "\r\nrecordSystemAudio=" + RecordSystemAudio
                     + "\r\nrecordMicrophone=" + RecordMicrophone
                     + "\r\nsaveFolder=" + SaveFolder
+                    + "\r\nsaveImageFormat=" + NormalizeImageFormat(SaveImageFormat)
                     + "\r\nllmPreset=" + OneLine(LlmPreset)
                     + "\r\nllmBaseUrl=" + OneLine(LlmBaseUrl)
                     + "\r\nllmModel=" + OneLine(LlmModel)
@@ -323,6 +329,48 @@ namespace Shiying
             }
 
             return Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        }
+
+        public static string NormalizeImageFormat(string value)
+        {
+            value = (value ?? "").Trim().TrimStart('.').ToLowerInvariant();
+            if (value == "jpeg")
+            {
+                return "jpg";
+            }
+
+            if (value == "bmp" || value == "jpg" || value == "png")
+            {
+                return value;
+            }
+
+            return "png";
+        }
+
+        public static int SaveImageFilterIndex()
+        {
+            string format = NormalizeImageFormat(SaveImageFormat);
+            if (format == "jpg") return 2;
+            if (format == "bmp") return 3;
+            return 1;
+        }
+
+        public static string SaveImageExtension()
+        {
+            return "." + NormalizeImageFormat(SaveImageFormat);
+        }
+
+        public static void RememberSaveImageFormat(string path, int filterIndex)
+        {
+            string ext = NormalizeImageFormat(Path.GetExtension(path));
+            if (string.IsNullOrEmpty(Path.GetExtension(path)))
+            {
+                if (filterIndex == 2) ext = "jpg";
+                else if (filterIndex == 3) ext = "bmp";
+                else ext = "png";
+            }
+
+            SaveImageFormat = NormalizeImageFormat(ext);
         }
 
         public static string VideoDirectory()
