@@ -16,14 +16,15 @@ namespace Shiying
         VoiceAssistant _voice;
         readonly TextBox[] _hotkeyBoxes = new TextBox[4];
         readonly bool[] _hotkeyReady = new bool[4];
-        readonly Label _hotkeyHint;
-        readonly TextBox _savePath;
+        Label _hotkeyHint;
+        TextBox _savePath;
         int _captureSlot = -1;
         bool _exit;
         bool _tipped;
         string _tipFile;
         UpdateInfo _updateInfo;
         bool _checkingUpdate;
+        bool _startupTasksQueued;
         static readonly int[] HotkeyIds = { 1, 2, 3, 4 };
         static readonly string[] HotkeyNames = { "截图", "复制 RGB", "复制网页色", "录屏" };
         static readonly Rectangle HelpCard = new Rectangle(24, 326, 512, 200);
@@ -36,103 +37,299 @@ namespace Shiying
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            ClientSize = new Size(560, 594);
-            Theme.Apply(this);
+            ClientSize = new Size(770, 630);
+            MinimumSize = new Size(720, 560);
+            Icon = Theme.AppIcon;
+            BackColor = Color.FromArgb(245, 245, 245);
+            ForeColor = Color.FromArgb(24, 24, 24);
             DoubleBuffered = true;
             Font = Theme.UiFont();
 
+            BuildSettingsUi();
+
+            _tray = new NotifyIcon();
+            _tray.Icon = Theme.TrayIcon();
+            _tray.Text = TrayText();
+            _tray.Visible = true;
+            var menu = new ContextMenuStrip();
+            Theme.LightMenu(menu);
+            AddTrayItem(menu.Items, "截图", AppSettings.FormatGesture(AppSettings.Gesture), (s, e) => StartCapture());
+            AddTrayItem(menu.Items, "自定义/延时截图", "Alt+1", null, false);
+            AddTrayItem(menu.Items, "截图并复制", "Ctrl+Alt+1", null, false);
+            ToolStripMenuItem pinItem = AddTrayItem(menu.Items, "贴图", "Ctrl+2", (s, e) => PinClipboard());
+            ToolStripMenuItem restorePinItem = AddTrayItem(menu.Items, "恢复上次关闭的贴图", "Ctrl+3", (s, e) => PinnedImageForm.RestoreLastClosed());
+            ToolStripMenuItem closePinsItem = AddTrayItem(menu.Items, "关闭所有贴图窗口", "Alt+2", (s, e) => PinnedImageForm.CloseAll());
+            ToolStripMenuItem togglePinsItem = AddTrayItem(menu.Items, "隐藏/显示所有贴图窗口", "", (s, e) => PinnedImageForm.ToggleAllVisible());
+            menu.Items.Add(new ToolStripSeparator());
+            AddTrayItem(menu.Items, "禁用快捷键", "", null, false);
+            AddTrayItem(menu.Items, "在全屏游戏模式下禁用快捷键", "", null, false);
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem pinsItem = AddTraySubmenu(menu.Items, "现有 0 个贴图");
+            ToolStripMenuItem pinGroupsItem = AddTraySubmenu(menu.Items, "贴图组");
+            AddTrayItem(pinGroupsItem.DropDownItems, "暂无贴图组", "", null, false);
+            AddTrayItem(menu.Items, "清除记录", "", null, false);
+            AddTrayItem(menu.Items, "配置", "", (s, e) => ShowMain());
+            menu.Items.Add(new ToolStripSeparator());
+            AddTrayItem(menu.Items, "使用文档", "", null, false);
+            AddTrayItem(menu.Items, "检查更新", "", (s, e) => CheckUpdate(true));
+            menu.Items.Add(new ToolStripSeparator());
+            AddTrayItem(menu.Items, "退出", "", (s, e) => ExitApp());
+            menu.Opening += (s, e) =>
+            {
+                pinItem.Enabled = ClipboardHasImage();
+                restorePinItem.Enabled = PinnedImageForm.HasLastClosed;
+                closePinsItem.Enabled = PinnedImageForm.OpenCount > 0;
+                togglePinsItem.Enabled = PinnedImageForm.OpenCount > 0;
+                pinsItem.Text = "现有 " + PinnedImageForm.OpenCount + " 个贴图";
+                RebuildPinMenu(pinsItem);
+            };
+            _tray.ContextMenuStrip = menu;
+            _tray.DoubleClick += (s, e) => ShowMain();
+            _tray.BalloonTipClicked += (s, e) => OnBalloonClick();
+
+            Shown += (s, e) => QueueStartupTasks();
+        }
+
+        void BuildSettingsUi()
+        {
+            var sidebar = new Panel();
+            sidebar.Dock = DockStyle.Left;
+            sidebar.Width = 168;
+            sidebar.BackColor = Color.FromArgb(248, 248, 248);
+            sidebar.Padding = new Padding(12, 38, 8, 8);
+
+            string[] navs =
+            {
+                "系统", "账号/会员", "外观", "截图", "贴图", "保存", "标注",
+                "快捷键/动作", "内置快捷键", "鼠标", "全局鼠标", "导出/导入", "关于"
+            };
+            for (int i = 0; i < navs.Length; i++)
+            {
+                sidebar.Controls.Add(MakeNavButton(navs[i], i == 0, 12, 48 + i * 42));
+            }
+
+            var reset = LightButton("恢复所有默认设置", Color.FromArgb(255, 104, 112), Color.White);
+            reset.Location = new Point(16, 582);
+            reset.Size = new Size(144, 32);
+            reset.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            reset.Enabled = false;
+            sidebar.Controls.Add(reset);
+
+            var content = new Panel();
+            content.Dock = DockStyle.Fill;
+            content.AutoScroll = true;
+            content.BackColor = Color.FromArgb(245, 245, 245);
+
+            Controls.Add(content);
+            Controls.Add(sidebar);
+
             var title = new Label();
-            title.Text = "拾影";
-            title.Font = Theme.TitleFont();
-            title.ForeColor = Color.White;
+            title.Text = "系统";
+            title.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Regular, GraphicsUnit.Point);
+            title.ForeColor = Color.Black;
             title.AutoSize = true;
-            title.Location = new Point(26, 16);
-            title.BackColor = Color.Transparent;
+            title.Location = new Point(22, 42);
+            title.BackColor = content.BackColor;
+            content.Controls.Add(title);
 
-            var version = new Label();
-            version.Text = AppInfo.Version.Length > 0 ? "v" + AppInfo.Version : "";
-            version.ForeColor = Color.FromArgb(214, 222, 245);
-            version.BackColor = Color.Transparent;
-            version.AutoSize = false;
-            version.TextAlign = ContentAlignment.TopRight;
-            version.Size = new Size(120, 20);
-            version.Location = new Point(414, 26);
+            Panel system = SettingsCard(22, 84, 584, 338);
+            AddComboRow(system, "语言", new[] { "跟随系统" }, 0, 22);
+            AddCheckRow(system, "忽略复制按键宏", true, 76, null);
+            AddCheckRow(system, "开机后自动启动", false, 122, null);
+            AddComboRow(system, "右键菜单模式", new[] { "仅图像文件" }, 0, 168);
+            AddComboRow(system, "桌面工具栏显示", new[] { "悬浮球模式" }, 0, 224);
+            AddCheckRow(system, "以管理员身份运行", false, 280, null);
+            content.Controls.Add(system);
 
-            var sub = new Label();
-            sub.Text = "先框选区域，再自动滚动窗口并拼接。交互接近钉钉的滚动截屏：表头和底栏只保留一次。";
-            sub.ForeColor = Color.FromArgb(214, 222, 245);
-            sub.Location = new Point(28, 60);
-            sub.Size = new Size(500, 38);
-            sub.BackColor = Color.Transparent;
+            AddSectionTitle(content, "剪贴板", 22, 442);
+            Panel clipboard = SettingsCard(22, 483, 584, 80);
+            AddComboRow(clipboard, "复制图像为文件", new[] { "自动" }, 0, 18);
+            content.Controls.Add(clipboard);
 
-            var pickFolder = Theme.Button("截图文件保存位置", false);
-            pickFolder.Location = new Point(28, 120);
-            pickFolder.Size = new Size(196, 36);
-            pickFolder.AutoSize = false;
-            pickFolder.Click += (s, e) => PickSaveFolder();
+            AddSectionTitle(content, "文字识别", 22, 582);
+            Panel ocr = SettingsCard(22, 623, 584, 82);
+            AddComboRow(ocr, "文字识别引擎", new[] { "本地 OCR" }, 0, 19);
+            content.Controls.Add(ocr);
 
-            _savePath = new TextBox();
-            _savePath.Location = new Point(232, 125);
-            _savePath.Size = new Size(264, 26);
-            _savePath.Font = Theme.UiFont();
-            _savePath.ReadOnly = true;
-            Theme.Input(_savePath);
-            _savePath.BorderStyle = BorderStyle.FixedSingle;
-            _savePath.TabStop = false;
-            ShowSaveFolder();
+            AddSectionTitle(content, "拾影设置", 22, 724);
+            Panel app = SettingsCard(22, 765, 584, 182);
+            AddSaveFolderRow(app, 18);
+            AddPaceRow(app, 74);
+            AddActionButtonsRow(app, 128);
+            content.Controls.Add(app);
 
-            var openFolder = new GlowButton(false);
-            openFolder.Location = new Point(502, 123);
-            openFolder.Size = new Size(30, 30);
-            openFolder.Cursor = Cursors.Hand;
-            openFolder.TabStop = false;
-            openFolder.Glyph = DrawFolder;
-            openFolder.Click += (s, e) => OpenSaveFolder();
-            var folderTip = new ToolTip();
-            Theme.DarkTips(folderTip);
-            folderTip.SetToolTip(openFolder, "打开目录");
+            AddSectionTitle(content, "快捷键/动作", 22, 966);
+            Panel hotkeys = SettingsCard(22, 1007, 584, 210);
+            for (int i = 0; i < _hotkeyBoxes.Length; i++)
+            {
+                int y = 20 + i * 40;
+                hotkeys.Controls.Add(MakeHotkeyLabel(HotkeyNames[i], y));
+                _hotkeyBoxes[i] = MakeHotkeyBox(i, y + 2);
+                hotkeys.Controls.Add(_hotkeyBoxes[i]);
+            }
 
             _hotkeyHint = new Label();
             _hotkeyHint.AutoSize = false;
-            _hotkeyHint.Location = new Point(316, 170);
-            _hotkeyHint.Size = new Size(216, 96);
+            _hotkeyHint.Location = new Point(314, 22);
+            _hotkeyHint.Size = new Size(220, 96);
             _hotkeyHint.TextAlign = ContentAlignment.TopLeft;
-            _hotkeyHint.ForeColor = Theme.SubText;
-            _hotkeyHint.BackColor = Theme.Page;
+            _hotkeyHint.ForeColor = Color.FromArgb(105, 105, 105);
+            _hotkeyHint.BackColor = Color.White;
             _hotkeyHint.Text = "点击输入框后按下新键";
+            hotkeys.Controls.Add(_hotkeyHint);
+            content.Controls.Add(hotkeys);
+        }
 
-            var help = new Label();
-            help.ForeColor = Theme.Text;
-            help.BackColor = Theme.Surface;
-            help.Location = new Point(40, HelpCard.Y + 14);
-            help.Size = new Size(HelpCard.Width - 32, HelpCard.Height - 24);
-            help.Text =
-                "1. 快捷键会截取鼠标所在的那块屏幕，拖出一个矩形。\r\n" +
-                "2. 框选后可用图标标注、识别文字或用大模型翻译，悬停可看名称。\r\n" +
-                "3. 鼠标停在颜色上，按设置的快捷键复制 RGB 或 #色值。\r\n" +
-                "4. 纵向向下滚，横向向右滚，把多屏拼成一张图。\r\n" +
-                "5. 滚动过程中按 Esc 提前结束，到边缘会自动停下。\r\n" +
-                "6. 按录屏快捷键框选即开始录制，单击录全屏；再按一次快捷键结束。\r\n\r\n" +
-                "可以连着固定表头、底栏一起框。滚动时不动的部分只会留下一次。\r\n" +
-                "尽量不要把滚动条框进去。";
+        static Button MakeNavButton(string text, bool active, int x, int y)
+        {
+            var button = new Button();
+            button.Text = "  " + text;
+            button.TextAlign = ContentAlignment.MiddleLeft;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.Location = new Point(x, y);
+            button.Size = new Size(124, 36);
+            button.BackColor = active ? Color.FromArgb(47, 128, 255) : Color.FromArgb(248, 248, 248);
+            button.ForeColor = active ? Color.White : Color.FromArgb(35, 35, 35);
+            button.Cursor = Cursors.Hand;
+            button.TabStop = false;
+            return button;
+        }
 
-            var paceLabel = new Label();
-            paceLabel.Text = "滚动节奏";
-            paceLabel.AutoSize = true;
-            paceLabel.ForeColor = Theme.SubText;
-            paceLabel.BackColor = Theme.Page;
-            paceLabel.Location = new Point(28, 544);
+        static Panel SettingsCard(int x, int y, int width, int height)
+        {
+            var panel = new Panel();
+            panel.Location = new Point(x, y);
+            panel.Size = new Size(width, height);
+            panel.BackColor = Color.White;
+            panel.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+            return panel;
+        }
 
-            var pace = new ComboBox();
-            pace.DropDownStyle = ComboBoxStyle.DropDownList;
-            Theme.Input(pace);
-            pace.Font = Theme.UiFont();
-            pace.Location = new Point(104, 540);
-            pace.Size = new Size(120, 28);
-            pace.Items.AddRange(new object[] { "慢，更稳", "标准", "快" });
-            if (AppSettings.Pace == ScrollPace.Slow) pace.SelectedIndex = 0;
-            else if (AppSettings.Pace == ScrollPace.Fast) pace.SelectedIndex = 2;
-            else pace.SelectedIndex = 1;
+        static void AddSectionTitle(Control parent, string text, int x, int y)
+        {
+            var label = new Label();
+            label.Text = text;
+            label.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Regular, GraphicsUnit.Point);
+            label.ForeColor = Color.Black;
+            label.AutoSize = true;
+            label.Location = new Point(x, y);
+            label.BackColor = parent.BackColor;
+            parent.Controls.Add(label);
+        }
+
+        static void AddRowLabel(Control parent, string text, int y)
+        {
+            var label = new Label();
+            label.Text = text;
+            label.AutoSize = false;
+            label.Location = new Point(20, y);
+            label.Size = new Size(210, 30);
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.ForeColor = Color.Black;
+            label.BackColor = Color.White;
+            parent.Controls.Add(label);
+        }
+
+        static void AddSeparator(Control parent, int y)
+        {
+            var line = new Panel();
+            line.BackColor = Color.FromArgb(232, 232, 232);
+            line.Location = new Point(20, y);
+            line.Size = new Size(544, 1);
+            line.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+            parent.Controls.Add(line);
+        }
+
+        static ComboBox LightCombo(string[] items, int selected)
+        {
+            var combo = new ComboBox();
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.FlatStyle = FlatStyle.Flat;
+            combo.BackColor = Color.White;
+            combo.ForeColor = Color.Black;
+            combo.Font = Theme.UiFont();
+            combo.Size = new Size(202, 28);
+            combo.Items.AddRange(items);
+            combo.SelectedIndex = Math.Max(0, Math.Min(selected, combo.Items.Count - 1));
+            return combo;
+        }
+
+        static void AddComboRow(Control parent, string label, string[] items, int selected, int y)
+        {
+            AddRowLabel(parent, label, y + 1);
+            ComboBox combo = LightCombo(items, selected);
+            combo.Location = new Point(298, y);
+            parent.Controls.Add(combo);
+            AddSeparator(parent, y + 43);
+        }
+
+        static void AddCheckRow(Control parent, string label, bool isChecked, int y, EventHandler changed)
+        {
+            var box = new CheckBox();
+            box.Text = label;
+            box.Checked = isChecked;
+            box.AutoSize = true;
+            box.ForeColor = Color.Black;
+            box.BackColor = Color.White;
+            box.Location = new Point(18, y + 3);
+            box.TabStop = false;
+            if (changed != null)
+            {
+                box.CheckedChanged += changed;
+            }
+
+            parent.Controls.Add(box);
+            AddSeparator(parent, y + 42);
+        }
+
+        static Button LightButton(string text, Color back, Color fore)
+        {
+            var button = new Button();
+            button.Text = text;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.BackColor = back;
+            button.ForeColor = fore;
+            button.Cursor = Cursors.Hand;
+            button.TabStop = false;
+            return button;
+        }
+
+        void AddSaveFolderRow(Control parent, int y)
+        {
+            AddRowLabel(parent, "截图文件保存位置", y + 1);
+            _savePath = new TextBox();
+            _savePath.Location = new Point(198, y + 2);
+            _savePath.Size = new Size(252, 26);
+            _savePath.Font = Theme.UiFont();
+            _savePath.ReadOnly = true;
+            _savePath.BackColor = Color.White;
+            _savePath.ForeColor = Color.Black;
+            _savePath.BorderStyle = BorderStyle.FixedSingle;
+            _savePath.TabStop = false;
+            parent.Controls.Add(_savePath);
+            ShowSaveFolder();
+
+            var pick = LightButton("选择", Color.FromArgb(245, 245, 245), Color.Black);
+            pick.Location = new Point(460, y);
+            pick.Size = new Size(52, 30);
+            pick.Click += (s, e) => PickSaveFolder();
+            parent.Controls.Add(pick);
+
+            var open = LightButton("打开", Color.FromArgb(245, 245, 245), Color.Black);
+            open.Location = new Point(516, y);
+            open.Size = new Size(52, 30);
+            open.Click += (s, e) => OpenSaveFolder();
+            parent.Controls.Add(open);
+            AddSeparator(parent, y + 43);
+        }
+
+        void AddPaceRow(Control parent, int y)
+        {
+            AddRowLabel(parent, "滚动节奏", y + 1);
+            ComboBox pace = LightCombo(new[] { "慢，更稳", "标准", "快" }, AppSettings.Pace == ScrollPace.Slow ? 0 : AppSettings.Pace == ScrollPace.Fast ? 2 : 1);
+            pace.Location = new Point(298, y);
             pace.SelectedIndexChanged += (s, e) =>
             {
                 if (pace.SelectedIndex == 0) AppSettings.Pace = ScrollPace.Slow;
@@ -140,80 +337,71 @@ namespace Shiying
                 else AppSettings.Pace = ScrollPace.Normal;
                 AppSettings.Save();
             };
+            parent.Controls.Add(pace);
+            AddSeparator(parent, y + 43);
+        }
 
-            var modelButton = Theme.Button("翻译模型配置", true);
-            modelButton.AutoSize = false;
-            modelButton.Location = new Point(392, 537);
-            modelButton.Size = new Size(140, 34);
-            modelButton.Click += (s, e) => ModelForm.Edit(this);
-
-            var updateButton = Theme.Button("检查更新", false);
-            updateButton.AutoSize = false;
-            updateButton.Location = new Point(232, 537);
-            updateButton.Size = new Size(140, 34);
-            updateButton.Click += (s, e) => CheckUpdate(true);
-
-            Controls.Add(title);
-            Controls.Add(version);
-            Controls.Add(sub);
-            Controls.Add(pickFolder);
-            Controls.Add(_savePath);
-            Controls.Add(openFolder);
-            for (int i = 0; i < _hotkeyBoxes.Length; i++)
+        void AddActionButtonsRow(Control parent, int y)
+        {
+            AddCheckRow(parent, "录屏带系统声音", AppSettings.RecordSystemAudio, y, (s, e) =>
             {
-                int y = 170 + i * 34;
-                Controls.Add(MakeHotkeyLabel(HotkeyNames[i], y));
-                _hotkeyBoxes[i] = MakeHotkeyBox(i, y - 2);
-                Controls.Add(_hotkeyBoxes[i]);
+                AppSettings.RecordSystemAudio = ((CheckBox)s).Checked;
+                AppSettings.Save();
+            });
+            CheckBox mic = new CheckBox();
+            mic.Text = "麦克风";
+            mic.Checked = AppSettings.RecordMicrophone;
+            mic.AutoSize = true;
+            mic.ForeColor = Color.Black;
+            mic.BackColor = Color.White;
+            mic.Location = new Point(180, y + 3);
+            mic.CheckedChanged += (s, e) =>
+            {
+                AppSettings.RecordMicrophone = mic.Checked;
+                AppSettings.Save();
+            };
+            parent.Controls.Add(mic);
+
+            var model = LightButton("翻译模型配置", Color.FromArgb(47, 128, 255), Color.White);
+            model.Location = new Point(298, y - 2);
+            model.Size = new Size(112, 32);
+            model.Click += (s, e) => ModelForm.Edit(this);
+            parent.Controls.Add(model);
+
+            var update = LightButton("检查更新", Color.FromArgb(245, 245, 245), Color.Black);
+            update.Location = new Point(420, y - 2);
+            update.Size = new Size(88, 32);
+            update.Click += (s, e) => CheckUpdate(true);
+            parent.Controls.Add(update);
+        }
+
+        public void StartInTray()
+        {
+            ShowInTaskbar = false;
+            WindowState = FormWindowState.Minimized;
+            IntPtr unused = Handle;
+            QueueStartupTasks();
+        }
+
+        static ToolStripMenuItem AddTrayItem(ToolStripItemCollection items, string text, string shortcut, EventHandler click, bool enabled = true)
+        {
+            var item = new ToolStripMenuItem(text);
+            item.ShortcutKeyDisplayString = shortcut;
+            item.Enabled = enabled;
+            if (click != null)
+            {
+                item.Click += click;
             }
 
-            Controls.Add(AudioToggle("系统声音", 316, AppSettings.RecordSystemAudio, on => AppSettings.RecordSystemAudio = on));
-            Controls.Add(AudioToggle("麦克风", 416, AppSettings.RecordMicrophone, on => AppSettings.RecordMicrophone = on));
-            Controls.Add(_hotkeyHint);
-            Controls.Add(help);
-            Controls.Add(paceLabel);
-            Controls.Add(pace);
-            Controls.Add(modelButton);
-            Controls.Add(updateButton);
+            items.Add(item);
+            return item;
+        }
 
-            _tray = new NotifyIcon();
-            _tray.Icon = Theme.TrayIcon();
-            _tray.Text = TrayText();
-            _tray.Visible = true;
-            var menu = new ContextMenuStrip();
-            Theme.DarkMenu(menu);
-            menu.Items.Add("开始截图", null, (s, e) => OverlayForm.Run(this));
-            ToolStripItem recordItem = menu.Items.Add("开始录屏", null, (s, e) => ToggleRecord());
-            menu.Items.Add("显示主窗口", null, (s, e) => ShowMain());
-            menu.Items.Add("翻译模型配置", null, (s, e) => ModelForm.Edit(Visible ? this : null));
-            ToolStripItem voiceItem = menu.Items.Add("启动语音助手", null, (s, e) => ToggleVoice());
-            ToolStripItem voiceModelItem = menu.Items.Add("下载语音模型", null, (s, e) => DownloadVoiceModels());
-            var updateServerItem = new ToolStripMenuItem("更新服务器");
-            var publicServerItem = new ToolStripMenuItem("111.230.247.111");
-            var localServerItem = new ToolStripMenuItem("192.168.11.10:8001");
-            publicServerItem.Click += (s, e) => SetUpdateServer("111.230.247.111");
-            localServerItem.Click += (s, e) => SetUpdateServer("192.168.11.10:8001");
-            updateServerItem.DropDownItems.Add(publicServerItem);
-            updateServerItem.DropDownItems.Add(localServerItem);
-            menu.Items.Add(updateServerItem);
-            menu.Items.Add("检查更新 v" + (AppInfo.Version.Length > 0 ? AppInfo.Version : "?"), null, (s, e) => CheckUpdate(true));
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出", null, (s, e) => ExitApp());
-            menu.Opening += (s, e) =>
-            {
-                recordItem.Text = RecordSession.Active ? "停止录屏" : "开始录屏";
-                voiceItem.Text = (_voice != null && _voice.IsListening) ? "停止语音助手" : "启动语音助手";
-                voiceModelItem.Text = VoiceModelInstaller.Ready(VoiceOptions.DefaultModelsDir())
-                    ? "语音模型（已就绪）"
-                    : "下载语音模型…";
-                publicServerItem.Checked = AppSettings.UpdateServer == "111.230.247.111";
-                localServerItem.Checked = !publicServerItem.Checked;
-            };
-            _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += (s, e) => ShowMain();
-            _tray.BalloonTipClicked += (s, e) => OnBalloonClick();
-
-            Shown += (s, e) => AutoCheckUpdate();
+        static ToolStripMenuItem AddTraySubmenu(ToolStripItemCollection items, string text)
+        {
+            var item = new ToolStripMenuItem(text);
+            items.Add(item);
+            return item;
         }
 
         void SetUpdateServer(string server)
@@ -287,6 +475,7 @@ namespace Shiying
             if (!_exit && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
+                ShowInTaskbar = false;
                 Hide();
                 if (!_tipped)
                 {
@@ -847,11 +1036,11 @@ namespace Shiying
             var label = new Label();
             label.Text = text;
             label.AutoSize = false;
-            label.Location = new Point(28, y);
-            label.Size = new Size(92, 26);
+            label.Location = new Point(20, y);
+            label.Size = new Size(94, 28);
             label.TextAlign = ContentAlignment.MiddleLeft;
-            label.ForeColor = Theme.SubText;
-            label.BackColor = Theme.Page;
+            label.ForeColor = Color.Black;
+            label.BackColor = Color.White;
             return label;
         }
 
@@ -881,8 +1070,8 @@ namespace Shiying
             box.Font = Theme.UiFont();
             box.ReadOnly = true;
             box.ShortcutsEnabled = false;
-            Theme.Input(box);
-            box.ForeColor = Theme.Text;
+            box.BackColor = Color.White;
+            box.ForeColor = Color.Black;
             box.BorderStyle = BorderStyle.FixedSingle;
             box.Cursor = Cursors.Hand;
             box.TabStop = false;
@@ -1002,54 +1191,95 @@ namespace Shiying
             }
         }
 
+        static bool ClipboardHasImage()
+        {
+            try
+            {
+                return Clipboard.ContainsImage();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        void PinClipboard()
+        {
+            Image image = null;
+            try
+            {
+                image = Clipboard.GetImage();
+                if (image == null)
+                {
+                    Tip("剪贴板没有图片");
+                    return;
+                }
+
+                Point point = Cursor.Position;
+                PinnedImageForm.Pin(new Bitmap(image), new Point(point.X + 12, point.Y + 12));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "贴图", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (image != null)
+                {
+                    image.Dispose();
+                }
+            }
+        }
+
+        static void RebuildPinMenu(ToolStripMenuItem menu)
+        {
+            menu.DropDownItems.Clear();
+            PinnedImageForm[] pins = PinnedImageForm.Snapshot();
+            if (pins.Length == 0)
+            {
+                AddTrayItem(menu.DropDownItems, "暂无贴图", "", null, false);
+                return;
+            }
+
+            for (int i = 0; i < pins.Length; i++)
+            {
+                PinnedImageForm pin = pins[i];
+                ToolStripMenuItem item = AddTrayItem(menu.DropDownItems, "贴图 " + (i + 1), "", null);
+                item.Click += (s, e) =>
+                {
+                    if (pin.IsDisposed)
+                    {
+                        return;
+                    }
+
+                    pin.Show();
+                    pin.Activate();
+                };
+            }
+        }
+
         void ShowMain()
         {
+            ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
         }
 
+        void QueueStartupTasks()
+        {
+            if (_startupTasksQueued)
+            {
+                return;
+            }
+
+            _startupTasksQueued = true;
+            BeginInvoke(new Action(AutoCheckUpdate));
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Graphics g = e.Graphics;
-            g.Clear(Theme.Page);
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            var header = new Rectangle(0, 0, ClientSize.Width, HeaderHeight);
-            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(header, Color.FromArgb(18, 92, 196), Color.FromArgb(98, 54, 210), 0f))
-            {
-                g.FillRectangle(brush, header);
-            }
-
-            Region clip = g.Clip;
-            g.SetClip(header);
-            using (var glow = new SolidBrush(Color.FromArgb(46, 0, 220, 255)))
-            using (var glow2 = new SolidBrush(Color.FromArgb(40, 255, 120, 220)))
-            using (var ring = new Pen(Color.FromArgb(50, 255, 255, 255), 1.2f))
-            {
-                g.FillEllipse(glow, ClientSize.Width - 190, -70, 220, 220);
-                g.FillEllipse(glow2, ClientSize.Width - 300, 30, 150, 150);
-                g.DrawEllipse(ring, ClientSize.Width - 150, -40, 120, 120);
-                g.DrawEllipse(ring, ClientSize.Width - 110, 0, 50, 50);
-            }
-
-            g.Clip = clip;
-            using (var edge = Theme.AccentBrush(new RectangleF(0, HeaderHeight - 2, ClientSize.Width, 2)))
-            {
-                g.FillRectangle(edge, 0, HeaderHeight - 2, ClientSize.Width, 2);
-            }
-
-            using (var path = Theme.Round(HelpCard, 10))
-            using (var fill = new SolidBrush(Theme.Surface))
-            using (var pen = new Pen(Theme.Line))
-            {
-                g.FillPath(fill, path);
-                g.DrawPath(pen, path);
-            }
-
-            using (var bar = Theme.AccentBrush(new RectangleF(HelpCard.X, HelpCard.Y + 14, 3, HelpCard.Height - 28)))
-            {
-                g.FillRectangle(bar, HelpCard.X, HelpCard.Y + 14, 3, HelpCard.Height - 28);
-            }
+            e.Graphics.Clear(Color.FromArgb(245, 245, 245));
         }
 
         void OnBalloonClick()

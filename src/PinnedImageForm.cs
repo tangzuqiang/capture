@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -6,6 +7,10 @@ namespace Shiying
 {
     sealed class PinnedImageForm : Form
     {
+        static readonly List<PinnedImageForm> OpenPins = new List<PinnedImageForm>();
+        static Bitmap _lastClosedImage;
+        static Point _lastClosedLocation;
+
         readonly Bitmap _image;
         bool _imageDisposed;
         bool _dragging;
@@ -30,10 +35,115 @@ namespace Shiying
             MaximumSize = image.Size;
         }
 
+        public static int OpenCount
+        {
+            get { return OpenPins.Count; }
+        }
+
+        public static bool HasLastClosed
+        {
+            get { return _lastClosedImage != null; }
+        }
+
+        public static PinnedImageForm Pin(Bitmap image, Point location)
+        {
+            var form = new PinnedImageForm(image, location);
+            form.Show();
+            return form;
+        }
+
+        public static void RestoreLastClosed()
+        {
+            if (_lastClosedImage == null)
+            {
+                return;
+            }
+
+            Pin(new Bitmap(_lastClosedImage), _lastClosedLocation);
+        }
+
+        public static void CloseAll()
+        {
+            PinnedImageForm[] forms = OpenPins.ToArray();
+            for (int i = 0; i < forms.Length; i++)
+            {
+                if (!forms[i].IsDisposed)
+                {
+                    forms[i].Close();
+                }
+            }
+        }
+
+        public static void ToggleAllVisible()
+        {
+            if (OpenPins.Count == 0)
+            {
+                return;
+            }
+
+            bool hide = false;
+            for (int i = 0; i < OpenPins.Count; i++)
+            {
+                if (OpenPins[i].Visible)
+                {
+                    hide = true;
+                    break;
+                }
+            }
+
+            for (int i = 0; i < OpenPins.Count; i++)
+            {
+                if (OpenPins[i].IsDisposed)
+                {
+                    continue;
+                }
+
+                if (hide)
+                {
+                    OpenPins[i].Hide();
+                }
+                else
+                {
+                    OpenPins[i].Show();
+                }
+            }
+        }
+
+        public static PinnedImageForm[] Snapshot()
+        {
+            return OpenPins.ToArray();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             e.Graphics.DrawImageUnscaled(_image, Point.Empty);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!OpenPins.Contains(this))
+            {
+                OpenPins.Add(this);
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            OpenPins.Remove(this);
+            if (!_imageDisposed && _image != null)
+            {
+                if (_lastClosedImage != null)
+                {
+                    _lastClosedImage.Dispose();
+                }
+
+                _lastClosedImage = new Bitmap(_image);
+                _lastClosedLocation = Location;
+            }
+
+            base.OnFormClosed(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)

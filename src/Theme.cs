@@ -179,6 +179,14 @@ namespace Shiying
             menu.Font = UiFont();
         }
 
+        public static void LightMenu(ToolStrip menu)
+        {
+            menu.Renderer = new LightMenuRenderer();
+            menu.BackColor = Color.White;
+            menu.ForeColor = Color.FromArgb(28, 31, 36);
+            menu.Font = UiFont();
+        }
+
         sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
         {
             public DarkMenuRenderer() : base(new DarkMenuColors())
@@ -221,6 +229,55 @@ namespace Shiying
             public override Color MenuItemSelected { get { return SurfaceHigh; } }
             public override Color SeparatorDark { get { return Line; } }
             public override Color SeparatorLight { get { return Line; } }
+        }
+
+        sealed class LightMenuRenderer : ToolStripProfessionalRenderer
+        {
+            public LightMenuRenderer() : base(new LightMenuColors())
+            {
+                RoundedEdges = false;
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                if (!e.Item.Enabled)
+                {
+                    e.TextColor = Color.FromArgb(150, 150, 150);
+                }
+                else
+                {
+                    e.TextColor = e.Item.Selected ? Color.White : Color.FromArgb(22, 24, 28);
+                }
+
+                base.OnRenderItemText(e);
+            }
+
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                if (!e.Item.Selected || !e.Item.Enabled)
+                {
+                    base.OnRenderMenuItemBackground(e);
+                    return;
+                }
+
+                using (var brush = new SolidBrush(Color.FromArgb(48, 132, 255)))
+                {
+                    e.Graphics.FillRectangle(brush, new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2));
+                }
+            }
+        }
+
+        sealed class LightMenuColors : ProfessionalColorTable
+        {
+            public override Color ToolStripDropDownBackground { get { return Color.White; } }
+            public override Color ImageMarginGradientBegin { get { return Color.White; } }
+            public override Color ImageMarginGradientMiddle { get { return Color.White; } }
+            public override Color ImageMarginGradientEnd { get { return Color.White; } }
+            public override Color MenuBorder { get { return Color.FromArgb(210, 214, 222); } }
+            public override Color MenuItemBorder { get { return Color.Transparent; } }
+            public override Color MenuItemSelected { get { return Color.FromArgb(48, 132, 255); } }
+            public override Color SeparatorDark { get { return Color.FromArgb(232, 234, 238); } }
+            public override Color SeparatorLight { get { return Color.White; } }
         }
 
         [DllImport("dwmapi.dll")]
@@ -295,7 +352,7 @@ namespace Shiying
         bool _hover;
         bool _down;
 
-        public Action<Graphics, Rectangle, Color> Glyph;
+        public Action<Graphics, Rectangle, Color> Glyph = null;
 
         public GlowButton(bool primary)
         {

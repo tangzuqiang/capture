@@ -91,7 +91,29 @@ namespace Shiying
                 MessageBox.Show(e.Exception.Message, "拾影", MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
 
-            Application.Run(new MainForm());
+            Application.Run(new TrayApplicationContext());
+        }
+
+        sealed class TrayApplicationContext : ApplicationContext
+        {
+            readonly MainForm _main;
+
+            public TrayApplicationContext()
+            {
+                _main = new MainForm();
+                _main.FormClosed += (s, e) => ExitThread();
+                _main.StartInTray();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _main.Dispose();
+                }
+
+                base.Dispose(disposing);
+            }
         }
 
         static int RunLogged(string path, Func<int> test)

@@ -33,7 +33,9 @@ namespace Shiying
         readonly Bitmap _shot;
         readonly Bitmap _dim;
         readonly ToolbarForm _toolbar;
+        readonly List<Rectangle> _regions;
         Rectangle _sel;
+        Rectangle _hoverRegion;
         bool _hasSel;
         DragMode _drag = DragMode.None;
         Point _down;
@@ -189,6 +191,7 @@ namespace Shiying
             _shot = ScreenGrab.Capture(_screenBounds);
             _dim = ScreenGrab.Darken(_shot, 110);
             _toolbar = new ToolbarForm();
+            _regions = CaptureRegions(_screenBounds);
             _active = this;
 
             FormBorderStyle = FormBorderStyle.None;
@@ -286,6 +289,7 @@ namespace Shiying
             NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, _screenBounds.X, _screenBounds.Y, _screenBounds.Width, _screenBounds.Height, 0);
             Activate();
             _mouse = ToImage(PointToClient(Cursor.Position));
+            _hoverRegion = HitRegion(_mouse);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -325,6 +329,96 @@ namespace Shiying
             }
 
             base.OnFormClosed(e);
+        }
+
+        static List<Rectangle> CaptureRegions(Rectangle screenBounds)
+        {
+            var regions = new List<Rectangle>();
+            try
+            {
+                NativeMethods.EnumWindows((hwnd, lParam) =>
+                {
+                    if (!NativeMethods.IsWindowVisible(hwnd))
+                    {
+                        return true;
+                    }
+
+                    NativeMethods.Rect rect;
+                    if (!NativeMethods.GetWindowRect(hwnd, out rect))
+                    {
+                        return true;
+                    }
+
+                    Rectangle window = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+                    Rectangle clipped = Rectangle.Intersect(screenBounds, window);
+                    if (clipped.Width < 24 || clipped.Height < 24)
+                    {
+                        return true;
+                    }
+
+                    Rectangle local = new Rectangle(
+                        clipped.X - screenBounds.X,
+                        clipped.Y - screenBounds.Y,
+                        clipped.Width,
+                        clipped.Height);
+                    if (!ContainsRegion(regions, local))
+                    {
+                        regions.Add(local);
+                    }
+
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch
+            {
+            }
+
+            Rectangle full = new Rectangle(0, 0, screenBounds.Width, screenBounds.Height);
+            if (!ContainsRegion(regions, full))
+            {
+                regions.Add(full);
+            }
+
+            return regions;
+        }
+
+        static bool ContainsRegion(List<Rectangle> regions, Rectangle target)
+        {
+            for (int i = 0; i < regions.Count; i++)
+            {
+                if (Math.Abs(regions[i].X - target.X) <= 2
+                    && Math.Abs(regions[i].Y - target.Y) <= 2
+                    && Math.Abs(regions[i].Width - target.Width) <= 4
+                    && Math.Abs(regions[i].Height - target.Height) <= 4)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        Rectangle HitRegion(Point point)
+        {
+            Rectangle best = Rectangle.Empty;
+            long bestArea = long.MaxValue;
+            for (int i = 0; i < _regions.Count; i++)
+            {
+                Rectangle region = _regions[i];
+                if (!region.Contains(point))
+                {
+                    continue;
+                }
+
+                long area = (long)region.Width * region.Height;
+                if (area < bestArea)
+                {
+                    best = region;
+                    bestArea = area;
+                }
+            }
+
+            return best;
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -409,7 +503,9 @@ namespace Shiying
             {
                 _drag = DragMode.New;
                 _down = p;
-                _sel = new Rectangle(p.X, p.Y, 0, 0);
+                _sel = _hoverRegion.Width >= 8 && _hoverRegion.Height >= 8
+                    ? _hoverRegion
+                    : new Rectangle(p.X, p.Y, 0, 0);
             }
 
             Invalidate();
@@ -439,6 +535,7 @@ namespace Shiying
                     return;
                 }
 
+                _hoverRegion = HitRegion(_mouse);
                 Invalidate();
                 return;
             }
@@ -625,7 +722,17 @@ namespace Shiying
             }
             else
             {
-                DrawLoupe(g);
+                if (_hoverRegion.Width >= 8 && _hoverRegion.Height >= 8)
+                {
+                    Rectangle dest = ToClient(_hoverRegion);
+                    g.DrawImage(_shot, dest, _hoverRegion, GraphicsUnit.Pixel);
+                    DrawFrame(g, dest);
+                    DrawSizeTag(g, dest, _hoverRegion);
+                }
+                else
+                {
+                    DrawLoupe(g);
+                }
             }
 
             DrawBanner(g);
@@ -670,7 +777,7 @@ namespace Shiying
                 }
                 else
                 {
-                    text = "拖拽选择区域，Esc 取消";
+                    text = "移动鼠标自动框选窗口，单击选中；也可拖拽自定义区域，Esc 取消";
                 }
             }
             using (var font = Theme.UiFont())
@@ -724,7 +831,12 @@ namespace Shiying
 
         void DrawSizeTag(Graphics g, Rectangle dest)
         {
-            string text = _sel.Width + " × " + _sel.Height;
+            DrawSizeTag(g, dest, _sel);
+        }
+
+        void DrawSizeTag(Graphics g, Rectangle dest, Rectangle source)
+        {
+            string text = source.Width + " × " + source.Height;
             using (var font = Theme.UiFont())
             {
                 Size size = TextRenderer.MeasureText(text, font);
