@@ -19,6 +19,8 @@ namespace Shiying
         public static Keys GestureRgb = Keys.Control | Keys.Alt | Keys.C;
         public static Keys GestureWeb = Keys.Control | Keys.Alt | Keys.X;
         public static Keys GestureRecord = Keys.Control | Keys.Alt | Keys.R;
+        public static Keys GestureVolumeUp = Keys.Control | Keys.Alt | Keys.Oemplus;
+        public static Keys GestureVolumeDown = Keys.Control | Keys.Alt | Keys.OemMinus;
         public static bool RecordSystemAudio = true;
         public static bool RecordMicrophone = false;
         public static string SaveFolder = "";
@@ -206,7 +208,8 @@ namespace Shiying
                     {
                         UpdateServer = NormalizeUpdateServer(value);
                     }
-                    else if (key == "gesture" || key == "gestureRgb" || key == "gestureWeb" || key == "gestureRecord")
+                    else if (key == "gesture" || key == "gestureRgb" || key == "gestureWeb" || key == "gestureRecord"
+                        || key == "gestureVolumeUp" || key == "gestureVolumeDown")
                     {
                         Keys gesture;
                         if (Enum.TryParse(value, out gesture) && IsValidGesture(gesture))
@@ -215,6 +218,8 @@ namespace Shiying
                             if (key == "gestureRgb") GestureRgb = gesture;
                             else if (key == "gestureWeb") GestureWeb = gesture;
                             else if (key == "gestureRecord") GestureRecord = gesture;
+                            else if (key == "gestureVolumeUp") GestureVolumeUp = gesture;
+                            else if (key == "gestureVolumeDown") GestureVolumeDown = gesture;
                             else Gesture = gesture;
                         }
                     }
@@ -250,6 +255,8 @@ namespace Shiying
                     + "\r\ngestureRgb=" + GestureRgb
                     + "\r\ngestureWeb=" + GestureWeb
                     + "\r\ngestureRecord=" + GestureRecord
+                    + "\r\ngestureVolumeUp=" + GestureVolumeUp
+                    + "\r\ngestureVolumeDown=" + GestureVolumeDown
                     + "\r\nrecordSystemAudio=" + RecordSystemAudio
                     + "\r\nrecordMicrophone=" + RecordMicrophone
                     + "\r\nsaveFolder=" + SaveFolder

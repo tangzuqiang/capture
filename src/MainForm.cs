@@ -15,8 +15,8 @@ namespace Shiying
     {
         readonly NotifyIcon _tray;
         VoiceAssistant _voice;
-        readonly TextBox[] _hotkeyBoxes = new TextBox[4];
-        readonly bool[] _hotkeyReady = new bool[4];
+        readonly TextBox[] _hotkeyBoxes = new TextBox[6];
+        readonly bool[] _hotkeyReady = new bool[6];
         Label _hotkeyHint;
         TextBox _savePath;
         Panel _settingsContent;
@@ -28,8 +28,10 @@ namespace Shiying
         UpdateInfo _updateInfo;
         bool _checkingUpdate;
         bool _startupTasksQueued;
-        static readonly int[] HotkeyIds = { 1, 2, 3, 4 };
-        static readonly string[] HotkeyNames = { "截图", "复制 RGB", "复制网页色", "录屏" };
+        MMDevice _renderDevice;
+        VolumeOsdForm _volumeOsd;
+        static readonly int[] HotkeyIds = { 1, 2, 3, 4, 5, 6 };
+        static readonly string[] HotkeyNames = { "截图", "复制 RGB", "复制网页色", "录屏", "音量加", "音量减" };
         static readonly Rectangle HelpCard = new Rectangle(24, 326, 512, 200);
         const int HeaderHeight = 104;
 
@@ -186,7 +188,7 @@ namespace Shiying
             content.Controls.Clear();
             AddPageTitle(content, "快捷键/动作");
 
-            Panel hotkeys = SettingsCard(22, 84, 584, 210);
+            Panel hotkeys = SettingsCard(22, 84, 584, 260);
             for (int i = 0; i < _hotkeyBoxes.Length; i++)
             {
                 int y = 20 + i * 40;
@@ -643,6 +645,14 @@ namespace Shiying
                 {
                     BeginInvoke(new Action(ToggleRecord));
                 }
+                else if (id == HotkeyIds[4])
+                {
+                    ChangeVolume(5);
+                }
+                else if (id == HotkeyIds[5])
+                {
+                    ChangeVolume(-5);
+                }
             }
 
             base.WndProc(ref m);
@@ -676,6 +686,19 @@ namespace Shiying
                 _voice.Dispose();
                 _voice = null;
             }
+
+            if (_volumeOsd != null)
+            {
+                _volumeOsd.Dispose();
+                _volumeOsd = null;
+            }
+
+            if (_renderDevice != null)
+            {
+                _renderDevice.Dispose();
+                _renderDevice = null;
+            }
+
             _tray.Visible = false;
             _tray.Dispose();
             base.OnFormClosed(e);
@@ -927,16 +950,44 @@ namespace Shiying
             }
         }
 
+        // 缓存默认渲染设备，避免每次按快捷键都重新枚举音频设备造成卡顿；
+        // 设备拔出或失效时在 GetRenderDevice 里重新枚举。
+        MMDevice GetRenderDevice()
+        {
+            if (_renderDevice != null && _renderDevice.State == DeviceState.Active)
+            {
+                return _renderDevice;
+            }
+
+            if (_renderDevice != null)
+            {
+                _renderDevice.Dispose();
+                _renderDevice = null;
+            }
+
+            var enumerator = new MMDeviceEnumerator();
+            _renderDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return _renderDevice;
+        }
+
+        static int ReadVolume(MMDevice device)
+        {
+            return (int)Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100);
+        }
+
+        static void WriteVolume(MMDevice device, int value)
+        {
+            int volume = Math.Max(0, Math.Min(100, value));
+            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
+        }
+
         bool ChangeVolume(int delta)
         {
             try
             {
-                using (MMDeviceEnumerator devices = new MMDeviceEnumerator())
-                using (MMDevice device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
-                {
-                    int current = (int)Math.Round(device.AudioEndpointVolume.MasterVolumeLevelScalar * 100);
-                    SetVolume(device, current + delta);
-                }
+                MMDevice device = GetRenderDevice();
+                WriteVolume(device, ReadVolume(device) + delta);
+                ShowVolumeOsd(ReadVolume(device));
                 return true;
             }
             catch (Exception ex)
@@ -950,11 +1001,9 @@ namespace Shiying
         {
             try
             {
-                using (MMDeviceEnumerator devices = new MMDeviceEnumerator())
-                using (MMDevice device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
-                {
-                    SetVolume(device, value);
-                }
+                MMDevice device = GetRenderDevice();
+                WriteVolume(device, value);
+                ShowVolumeOsd(ReadVolume(device));
                 return true;
             }
             catch (Exception ex)
@@ -964,11 +1013,13 @@ namespace Shiying
             }
         }
 
-        void SetVolume(MMDevice device, int value)
+        void ShowVolumeOsd(int percent)
         {
-            int volume = Math.Max(0, Math.Min(100, value));
-            device.AudioEndpointVolume.MasterVolumeLevelScalar = volume / 100f;
-            Tip("系统音量：" + volume);
+            if (_volumeOsd == null)
+            {
+                _volumeOsd = new VolumeOsdForm();
+            }
+            _volumeOsd.ShowVolume(percent);
         }
 
         void RunOnUi(Action action)
@@ -1276,6 +1327,8 @@ namespace Shiying
             if (slot == 1) return AppSettings.GestureRgb;
             if (slot == 2) return AppSettings.GestureWeb;
             if (slot == 3) return AppSettings.GestureRecord;
+            if (slot == 4) return AppSettings.GestureVolumeUp;
+            if (slot == 5) return AppSettings.GestureVolumeDown;
             return AppSettings.Gesture;
         }
 
@@ -1284,6 +1337,8 @@ namespace Shiying
             if (slot == 1) AppSettings.GestureRgb = gesture;
             else if (slot == 2) AppSettings.GestureWeb = gesture;
             else if (slot == 3) AppSettings.GestureRecord = gesture;
+            else if (slot == 4) AppSettings.GestureVolumeUp = gesture;
+            else if (slot == 5) AppSettings.GestureVolumeDown = gesture;
             else AppSettings.Gesture = gesture;
         }
 
@@ -1458,6 +1513,16 @@ namespace Shiying
 
             _startupTasksQueued = true;
             BeginInvoke(new Action(AutoCheckUpdate));
+            // 预先建好音量 OSD 窗体并隐藏，避免第一次按快捷键时才创建句柄造成卡顿。
+            BeginInvoke(new Action(PreloadVolumeOsd));
+        }
+
+        void PreloadVolumeOsd()
+        {
+            if (_volumeOsd == null)
+            {
+                _volumeOsd = new VolumeOsdForm();
+            }
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
