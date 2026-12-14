@@ -148,7 +148,7 @@ namespace Shiying
             Panel system = SettingsCard(22, 84, 584, 338);
             AddComboRow(system, "语言", new[] { "跟随系统" }, 0, 22);
             AddCheckRow(system, "忽略复制按键宏", true, 76, null);
-            AddCheckRow(system, "开机后自动启动", false, 122, null);
+            AddRunAtStartupRow(system, 122);
             AddComboRow(system, "右键菜单模式", new[] { "仅图像文件" }, 0, 168);
             AddComboRow(system, "桌面工具栏显示", new[] { "悬浮球模式" }, 0, 224);
             AddCheckRow(system, "以管理员身份运行", false, 280, null);
@@ -446,6 +446,50 @@ namespace Shiying
             parent.Controls.Add(swatch);
             swatch.BringToFront();
             AddSeparator(parent, y + 43);
+        }
+
+        static void AddRunAtStartupRow(Control parent, int y)
+        {
+            var box = new CheckBox();
+            box.Text = "开机后自动启动";
+            box.AutoSize = true;
+            box.ForeColor = Color.Black;
+            box.BackColor = Color.White;
+            box.Location = new Point(18, y + 3);
+            box.TabStop = false;
+            box.Checked = StartupRegistration.IsEnabled();
+            box.CheckedChanged += (s, e) =>
+            {
+                var toggle = (CheckBox)s;
+                if (toggle.Checked)
+                {
+                    string error;
+                    if (!StartupRegistration.TryEnable(out error))
+                    {
+                        toggle.Checked = false;
+                        MessageBox.Show(
+                            string.IsNullOrEmpty(error) ? "无法写入开机启动项。" : error,
+                            "拾影",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                    }
+
+                    return;
+                }
+
+                string disableError;
+                if (!StartupRegistration.TryDisable(out disableError))
+                {
+                    toggle.Checked = true;
+                    MessageBox.Show(
+                        string.IsNullOrEmpty(disableError) ? "无法删除开机启动项。" : disableError,
+                        "拾影",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            };
+            parent.Controls.Add(box);
+            AddSeparator(parent, y + 42);
         }
 
         static void AddCheckRow(Control parent, string label, bool isChecked, int y, EventHandler changed)
